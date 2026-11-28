@@ -7,8 +7,6 @@ import (
 	"golang.org/x/xerrors"
 
 	dbTypes "github.com/aquasecurity/trivy-db/pkg/types"
-	pkgReport "github.com/aquasecurity/trivy/pkg/report/table"
-	"github.com/aquasecurity/trivy/pkg/types"
 )
 
 type TableWriter struct {
@@ -26,26 +24,17 @@ const (
 	IssuesColumn      = "Issues"
 )
 
-func (tw TableWriter) Write(ctx context.Context, report *ComplianceReport) error {
+func (tw TableWriter) Write(_ context.Context, report *ComplianceReport) error {
 	switch tw.Report {
 	case allReport:
-		t := pkgReport.NewWriter(pkgReport.Options{
-			Output:     tw.Output,
-			Severities: tw.Severities,
-		})
-		for _, cr := range report.Results {
-			r := types.Report{Results: cr.Results}
-			err := t.Write(ctx, r)
-			if err != nil {
-				return err
-			}
+		if err := NewSummaryWriter(tw.Output).Write(report); err != nil {
+			return err
 		}
+		return FindingsWriter{Output: tw.Output}.Write(report)
 	case summaryReport:
 		writer := NewSummaryWriter(tw.Output)
 		return writer.Write(report)
 	default:
 		return xerrors.Errorf(`report %q not supported. Use "summary" or "all"`, tw.Report)
 	}
-
-	return nil
 }

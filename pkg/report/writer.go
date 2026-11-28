@@ -142,6 +142,7 @@ func complianceWrite(ctx context.Context, report types.Report, opt flag.Options,
 	if err != nil {
 		return xerrors.Errorf("compliance report build error: %w", err)
 	}
+	cr.AddLayerHistory(complianceReport, report.Metadata.ImageConfig)
 	return cr.Write(ctx, complianceReport, cr.Option{
 		Format:     opt.Format,
 		Report:     opt.ReportFormat,
