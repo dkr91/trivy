@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -103,8 +104,8 @@ func layerForLine(line int, lineHistory []int, historyLayers []types.Layer) type
 // lastUserInstruction returns the index of the last USER instruction in the history,
 // which is where the user in the image config comes from, or -1 if there is none.
 func lastUserInstruction(history []v1.History) int {
-	for i := len(history) - 1; i >= 0; i-- {
-		c := strings.TrimSpace(strings.TrimPrefix(history[i].CreatedBy, "/bin/sh -c #(nop)"))
+	for i, h := range slices.Backward(history) {
+		c := strings.TrimSpace(strings.TrimPrefix(h.CreatedBy, "/bin/sh -c #(nop)"))
 		if strings.HasPrefix(c, "USER ") {
 			return i
 		}

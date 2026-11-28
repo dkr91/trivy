@@ -102,8 +102,8 @@ func historyLayer(cfg *v1.ConfigFile, line, maskedLine string) types.Layer {
 	idx := slices.IndexFunc(cfg.History, func(h v1.History) bool { return h.CreatedBy == value })
 	if idx < 0 {
 		// The last instruction wins, e.g. when an ENV is overwritten later.
-		for i := len(cfg.History) - 1; i >= 0; i-- {
-			if strings.Contains(cfg.History[i].CreatedBy, value) {
+		for i, h := range slices.Backward(cfg.History) {
+			if strings.Contains(h.CreatedBy, value) {
 				idx = i
 				break
 			}

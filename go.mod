@@ -469,7 +469,7 @@ require (
 	modernc.org/libc v1.77.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	mvdan.cc/sh/v3 v3.13.1 // indirect
+	mvdan.cc/sh/v3 v3.14.1 // indirect
 	mvdan.cc/xurls/v2 v2.6.0 // indirect
 	oras.land/oras-go/v2 v2.6.2 // indirect
 	pluginrpc.com/pluginrpc v0.5.0 // indirect
@@ -492,4 +492,4 @@ tool (
 	sigs.k8s.io/kind
 )
 
-replace github.com/aquasecurity/trivy-checks => github.com/dkr91/trivy-checks v0.0.0-20261116104145-b916a76e4ea6
+replace github.com/aquasecurity/trivy-checks => github.com/dkr91/trivy-checks v0.0.0-20261128161332-83dc57a779af

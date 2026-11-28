@@ -11,6 +11,7 @@ import (
 	"github.com/aquasecurity/table"
 	"github.com/aquasecurity/trivy/pkg/fanal/image"
 	ftypes "github.com/aquasecurity/trivy/pkg/fanal/types"
+	"github.com/aquasecurity/trivy/pkg/set"
 	"github.com/aquasecurity/trivy/pkg/types"
 )
 
@@ -146,7 +147,7 @@ func (w FindingsWriter) Write(report *ComplianceReport) error {
 		LayerColumn, CreatedByColumn)
 	t.SetAutoMergeHeaders(true)
 
-	seen := make(map[string]struct{})
+	seen := set.New[string]()
 	var lastControlID string
 	for _, f := range findings {
 		target := f.Target
@@ -159,10 +160,10 @@ func (w FindingsWriter) Write(report *ComplianceReport) error {
 		// The same secret is often found twice, in the history entry and in the
 		// resulting config value. Both trace back to the same instruction.
 		key := strings.Join(row, "\x00")
-		if _, ok := seen[key]; ok {
+		if seen.Contains(key) {
 			continue
 		}
-		seen[key] = struct{}{}
+		seen.Append(key)
 
 		// Show each control ID only on its first row.
 		if f.ControlID == lastControlID {
