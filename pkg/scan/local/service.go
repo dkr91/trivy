@@ -265,7 +265,8 @@ func (s Service) MisconfsToResults(misconfs []ftypes.Misconfiguration) types.Res
 }
 
 func (s Service) secretsToResults(secrets []ftypes.Secret, options types.ScanOptions) types.Results {
-	if !options.Scanners.Enabled(types.SecretScanner) {
+	if !options.Scanners.Enabled(types.SecretScanner) &&
+		!options.ImageConfigScanners.Enabled(types.SecretScanner) {
 		return nil
 	}
 
@@ -445,6 +446,11 @@ func toDetectedMisconfiguration(res ftypes.MisconfResult, defaultSeverity dbType
 		primaryURL = res.References[0]
 	}
 
+	// A layer traced for this result alone is more precise than the file's layer.
+	if !lo.IsEmpty(res.Layer) {
+		layer = res.Layer
+	}
+
 	return types.DetectedMisconfiguration{
 		ID:          res.ID,
 		AVDID:       res.AVDID,
@@ -586,9 +592,35 @@ func mergeMisconfigurations(targetName string, detail ftypes.ArtifactDetail) []f
 	}
 
 	// Append misconfigurations on container image config
-	misconf := detail.ImageConfig.Misconfiguration
+	misconf := *detail.ImageConfig.Misconfiguration
 	misconf.FilePath = targetName // Set the target name to the file path as container image config is not a real file.
-	return append(detail.Misconfigurations, *misconf)
+	misconf.Failures = withLayerDigests(misconf.Failures, detail.Layers)
+	misconf.Warnings = withLayerDigests(misconf.Warnings, detail.Layers)
+	misconf.Successes = withLayerDigests(misconf.Successes, detail.Layers)
+	return append(detail.Misconfigurations, misconf)
+}
+
+// withLayerDigests fills in the digest of results traced to a layer of the image config.
+// The image config only knows the DiffID of a layer, the digest comes from the image layers.
+func withLayerDigests(results ftypes.MisconfResults, layers ftypes.Layers) ftypes.MisconfResults {
+	if len(results) == 0 {
+		return results
+	}
+	results = slices.Clone(results)
+	for i := range results {
+		results[i].Layer = withLayerDigest(results[i].Layer, layers)
+	}
+	return results
+}
+
+func withLayerDigest(layer ftypes.Layer, layers ftypes.Layers) ftypes.Layer {
+	if layer.DiffID == "" || layer.Digest != "" {
+		return layer
+	}
+	if l, ok := lo.Find(layers, func(l ftypes.Layer) bool { return l.DiffID == layer.DiffID }); ok {
+		layer.Digest = l.Digest
+	}
+	return layer
 }
 
 // mergeSecrets merges secrets on container image config.
@@ -598,7 +630,11 @@ func mergeSecrets(targetName string, detail ftypes.ArtifactDetail) []ftypes.Secr
 	}
 
 	// Append secrets on container image config
-	secret := detail.ImageConfig.Secret
+	secret := *detail.ImageConfig.Secret
 	secret.FilePath = targetName // Set the target name to the file path as container image config is not a real file.
-	return append(detail.Secrets, *secret)
+	secret.Findings = slices.Clone(secret.Findings)
+	for i := range secret.Findings {
+		secret.Findings[i].Layer = withLayerDigest(secret.Findings[i].Layer, detail.Layers)
+	}
+	return append(detail.Secrets, secret)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -26,7 +27,7 @@ var (
 	reason         = "See " + doc.URL("guide/target/container_image", "disabled-checks")
 )
 
-const analyzerVersion = 2
+const analyzerVersion = 3
 
 func init() {
 	analyzer.RegisterConfigAnalyzer(analyzer.TypeHistoryDockerfile, newHistoryAnalyzer)
@@ -52,9 +53,9 @@ func (a *historyAnalyzer) Analyze(ctx context.Context, input analyzer.ConfigAnal
 		return nil, nil
 	}
 
+	dockerfile, lineHistory := buildDockerfile(input.Config)
 	fsys := mapfs.New()
-	if err := fsys.WriteVirtualFile(
-		"Dockerfile", imageConfigToDockerfile(input.Config), 0o600); err != nil {
+	if err := fsys.WriteVirtualFile("Dockerfile", dockerfile, 0o600); err != nil {
 		return nil, xerrors.Errorf("mapfs write error: %w", err)
 	}
 
@@ -69,13 +70,55 @@ func (a *historyAnalyzer) Analyze(ctx context.Context, input analyzer.ConfigAnal
 
 	misconfig := misconfs[0]
 	misconfig.Failures = filterDisabledChecks(misconfig.Failures)
+
+	historyLayers := image.HistoryLayers(input.Config)
+	for _, results := range []types.MisconfResults{misconfig.Failures, misconfig.Warnings, misconfig.Successes} {
+		for i := range results {
+			results[i].Layer = layerForLine(results[i].StartLine, lineHistory, historyLayers)
+		}
+	}
+
 	return &analyzer.ConfigAnalysisResult{
 		Misconfiguration: &misconfig,
 	}, nil
 }
 
 func imageConfigToDockerfile(cfg *v1.ConfigFile) []byte {
+	dockerfile, _ := buildDockerfile(cfg)
+	return dockerfile
+}
+
+// layerForLine returns the layer of the history entry that produced the given
+// line (1-based) of the reconstructed Dockerfile.
+func layerForLine(line int, lineHistory []int, historyLayers []types.Layer) types.Layer {
+	if line < 1 || line > len(lineHistory) {
+		return types.Layer{}
+	}
+	idx := lineHistory[line-1]
+	if idx < 0 || idx >= len(historyLayers) {
+		return types.Layer{}
+	}
+	return historyLayers[idx]
+}
+
+// lastUserInstruction returns the index of the last USER instruction in the history,
+// which is where the user in the image config comes from, or -1 if there is none.
+func lastUserInstruction(history []v1.History) int {
+	for i, h := range slices.Backward(history) {
+		c := strings.TrimSpace(strings.TrimPrefix(h.CreatedBy, "/bin/sh -c #(nop)"))
+		if strings.HasPrefix(c, "USER ") {
+			return i
+		}
+	}
+	return -1
+}
+
+// buildDockerfile reconstructs a Dockerfile from the image history. Alongside the
+// Dockerfile it returns, for each line, the index of the history entry the line
+// came from, or -1 for lines that do not come from the history.
+func buildDockerfile(cfg *v1.ConfigFile) ([]byte, []int) {
 	dockerfile := new(bytes.Buffer)
+	var lineHistory []int
 	baseLayerIndex := image.GuessBaseImageIndex(cfg.History)
 	for i := baseLayerIndex + 1; i < len(cfg.History); i++ {
 		h := cfg.History[i]
@@ -115,16 +158,21 @@ func imageConfigToDockerfile(cfg *v1.ConfigFile) []byte {
 		}
 
 		createdBy = stripBuildMetadata(createdBy)
-		dockerfile.WriteString(strings.TrimSpace(createdBy) + "\n")
+		line := strings.TrimSpace(createdBy) + "\n"
+		dockerfile.WriteString(line)
+		for range strings.Count(line, "\n") {
+			lineHistory = append(lineHistory, i)
+		}
 	}
 
 	// The user can be changed from the config file or with the `--user` flag (for docker CLI), so we need to add this user to avoid incorrect user detection
 	if cfg.Config.User != "" {
 		user := fmt.Sprintf("USER %s", cfg.Config.User)
 		dockerfile.WriteString(user)
+		lineHistory = append(lineHistory, lastUserInstruction(cfg.History))
 	}
 
-	return dockerfile.Bytes()
+	return dockerfile.Bytes(), lineHistory
 }
 
 var metadataRe = regexp.MustCompile(`\|[a-zA-Z0-9_-]+=[^ \t]+`)

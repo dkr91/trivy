@@ -23,6 +23,11 @@ type MisconfResult struct {
 	PolicyMetadata `json:",omitzero"`
 	CauseMetadata  `json:",omitzero"`
 
+	// Layer is the image layer that caused this result. It is set only when the result
+	// can be traced to a layer more precisely than the whole file, e.g. for checks run
+	// against the Dockerfile reconstructed from the image history.
+	Layer Layer `json:",omitzero"`
+
 	// For debugging
 	Traces []string `json:",omitempty"`
 }

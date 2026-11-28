@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"golang.org/x/xerrors"
 
 	"github.com/aquasecurity/trivy/pkg/fanal/analyzer"
+	"github.com/aquasecurity/trivy/pkg/fanal/image"
 	"github.com/aquasecurity/trivy/pkg/fanal/secret"
 	"github.com/aquasecurity/trivy/pkg/fanal/types"
 	"github.com/aquasecurity/trivy/pkg/log"
 )
 
-const analyzerVersion = 1
+const analyzerVersion = 2
 
 func init() {
 	analyzer.RegisterConfigAnalyzer(analyzer.TypeImageConfigSecret, newSecretAnalyzer)
@@ -57,6 +61,14 @@ func (a *secretAnalyzer) Analyze(_ context.Context, input analyzer.ConfigAnalysi
 		return nil, nil
 	}
 
+	lines := strings.Split(string(b), "\n")
+	for i, f := range result.Findings {
+		if f.StartLine < 1 || f.StartLine > len(lines) {
+			continue
+		}
+		result.Findings[i].Layer = historyLayer(input.Config, lines[f.StartLine-1], f.Match)
+	}
+
 	return &analyzer.ConfigAnalysisResult{
 		Secret: &result,
 	}, nil
@@ -72,4 +84,53 @@ func (a *secretAnalyzer) Type() analyzer.Type {
 
 func (a *secretAnalyzer) Version() int {
 	return analyzerVersion
+}
+
+// historyLayer returns the layer of the history entry that put the given line of the
+// marshaled config into the image. A secret is usually found twice: in the history
+// entry itself ("created_by": "ENV KEY=value") and in the resulting config value
+// ("KEY=value" in Env). Both are traced back to the same history entry.
+//
+// The instruction contains the secret itself, so CreatedBy is built from the masked
+// match. If the masked value cannot be recovered, CreatedBy is left empty.
+func historyLayer(cfg *v1.ConfigFile, line, maskedLine string) types.Layer {
+	value := jsonLineValue(line)
+	if value == "" {
+		return types.Layer{}
+	}
+
+	idx := slices.IndexFunc(cfg.History, func(h v1.History) bool { return h.CreatedBy == value })
+	if idx < 0 {
+		// The last instruction wins, e.g. when an ENV is overwritten later.
+		for i, h := range slices.Backward(cfg.History) {
+			if strings.Contains(h.CreatedBy, value) {
+				idx = i
+				break
+			}
+		}
+	}
+	if idx < 0 {
+		return types.Layer{}
+	}
+
+	layer := image.HistoryLayers(cfg)[idx]
+	layer.CreatedBy = ""
+	if masked := jsonLineValue(maskedLine); masked != "" && masked != value {
+		layer.CreatedBy = strings.ReplaceAll(cfg.History[idx].CreatedBy, value, masked)
+	}
+	return layer
+}
+
+// jsonLineValue extracts the string value from one line of indented JSON,
+// such as `"created_by": "ENV A=b",` or `"A=b",`.
+func jsonLineValue(line string) string {
+	line = strings.TrimSuffix(strings.TrimSpace(line), ",")
+	if i := strings.Index(line, `": `); i >= 0 {
+		line = line[i+3:]
+	}
+	var value string
+	if err := json.Unmarshal([]byte(line), &value); err != nil {
+		return ""
+	}
+	return value
 }

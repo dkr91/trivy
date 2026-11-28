@@ -176,6 +176,36 @@ func TestScanner_Scan(t *testing.T) {
 	scannedAssets := ftypes.CryptoAssets{scannedAlgorithm, scannedCertificate}
 	scannedAssets.Finalize()
 
+	imageConfigSecretFinding := ftypes.SecretFinding{
+		RuleID:    "aws-access-key-id",
+		Category:  "AWS",
+		Severity:  "CRITICAL",
+		Title:     "AWS Access Key ID",
+		StartLine: 10,
+		EndLine:   10,
+		Match:     `"AWS_ACCESS_KEY_ID=********************",`,
+	}
+	setupImageConfigSecretCache := func(t *testing.T) cache.Cache {
+		c := cache.NewMemoryCache()
+		require.NoError(t, c.PutBlob(t.Context(), "sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10", ftypes.BlobInfo{
+			SchemaVersion: ftypes.BlobJSONSchemaVersion,
+			Size:          1000,
+			DiffID:        "sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10",
+			OS: ftypes.OS{
+				Family: ftypes.Alpine,
+				Name:   "3.11",
+			},
+		}))
+		require.NoError(t, c.PutArtifact(t.Context(), "", ftypes.ArtifactInfo{
+			SchemaVersion: ftypes.ArtifactJSONSchemaVersion,
+			Secret: &ftypes.Secret{
+				FilePath: "config.json",
+				Findings: []ftypes.SecretFinding{imageConfigSecretFinding},
+			},
+		}))
+		return c
+	}
+
 	tests := []struct {
 		name       string
 		args       args
@@ -1700,6 +1730,62 @@ func TestScanner_Scan(t *testing.T) {
 					Family: "alpine",
 					Name:   "3.11",
 					Eosl:   false,
+				},
+				Layers: ftypes.Layers{
+					{
+						Size:   1000,
+						DiffID: "sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10",
+					},
+				},
+			},
+		},
+		{
+			// e.g. "--compliance docker-cis-1.8.0" enables the secret scanner only for the image config
+			name: "secrets in image config with only image config secret scanner",
+			args: args{
+				target:   "alpine:latest",
+				layerIDs: []string{"sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10"},
+				options: types.ScanOptions{
+					ImageConfigScanners: types.Scanners{types.SecretScanner},
+				},
+			},
+			fixtures:   []string{"testdata/fixtures/happy.yaml"},
+			setupCache: setupImageConfigSecretCache,
+			want: types.ScanResponse{
+				Results: types.Results{
+					{
+						Target:  "alpine:latest",
+						Class:   types.ClassSecret,
+						Secrets: []types.DetectedSecret{types.DetectedSecret(imageConfigSecretFinding)},
+					},
+				},
+				OS: ftypes.OS{
+					Family: "alpine",
+					Name:   "3.11",
+				},
+				Layers: ftypes.Layers{
+					{
+						Size:   1000,
+						DiffID: "sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10",
+					},
+				},
+			},
+		},
+		{
+			name: "secrets in image config without secret scanner",
+			args: args{
+				target:   "alpine:latest",
+				layerIDs: []string{"sha256:5216338b40a7b96416b8b9858974bbe4acc3096ee60acbc4dfb1ee02aecceb10"},
+				options: types.ScanOptions{
+					ImageConfigScanners: types.Scanners{types.MisconfigScanner},
+				},
+			},
+			fixtures:   []string{"testdata/fixtures/happy.yaml"},
+			setupCache: setupImageConfigSecretCache,
+			want: types.ScanResponse{
+				OS: ftypes.OS{
+					Family: "alpine",
+					Name:   "3.11",
 				},
 				Layers: ftypes.Layers{
 					{
