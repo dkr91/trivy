@@ -265,7 +265,8 @@ func (s Service) MisconfsToResults(misconfs []ftypes.Misconfiguration) types.Res
 }
 
 func (s Service) secretsToResults(secrets []ftypes.Secret, options types.ScanOptions) types.Results {
-	if !options.Scanners.Enabled(types.SecretScanner) {
+	if !options.Scanners.Enabled(types.SecretScanner) &&
+		!options.ImageConfigScanners.Enabled(types.SecretScanner) {
 		return nil
 	}
 
